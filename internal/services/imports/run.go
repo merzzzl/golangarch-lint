@@ -10,6 +10,7 @@ import (
 	"github.com/merzzzl/golangarch-lint/internal/dto"
 	"github.com/merzzzl/golangarch-lint/internal/helpers"
 	"golang.org/x/tools/go/callgraph"
+	"golang.org/x/tools/go/callgraph/cha"
 	"golang.org/x/tools/go/callgraph/vta"
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
@@ -77,7 +78,8 @@ func (s *Service) checkCalls(input *dto.ASTInput, scope *dto.Scope, rep *dto.Rep
 	prog, _ := ssautil.AllPackages(input.LoadedPackages, ssa.InstantiateGenerics)
 	prog.Build()
 	funcs := ssautil.AllFunctions(prog)
-	graph := vta.CallGraph(funcs, nil)
+	fallbackGraph := cha.CallGraph(prog)
+	graph := vta.CallGraph(funcs, fallbackGraph)
 	seen := map[string]bool{}
 
 	for fn := range funcs {
@@ -112,7 +114,7 @@ func (s *Service) checkCalls(input *dto.ASTInput, scope *dto.Scope, rep *dto.Rep
 
 				indices := scope.Files[rel]
 
-				targets := s.targets(graph, fn, site)
+				targets := s.targets(graph, fallbackGraph, fn, site)
 				for _, idx := range indices {
 					r := &s.rules[idx]
 					if r.Options.Allow == nil && len(r.Options.Deny) == 0 {
@@ -154,7 +156,7 @@ func (s *Service) checkCalls(input *dto.ASTInput, scope *dto.Scope, rep *dto.Rep
 	return nil
 }
 
-func (s *Service) targets(graph *callgraph.Graph, fn *ssa.Function, site ssa.CallInstruction) map[string]string {
+func (s *Service) targets(graph, fallbackGraph *callgraph.Graph, fn *ssa.Function, site ssa.CallInstruction) map[string]string {
 	targets := map[string]string{}
 
 	visited := map[*ssa.Function]bool{}
@@ -162,6 +164,17 @@ func (s *Service) targets(graph *callgraph.Graph, fn *ssa.Function, site ssa.Cal
 		s.resolve(graph, callee, visited, targets)
 	}
 
+	s.resolveEdges(graph, fn, site, visited, targets)
+
+	if len(targets) == 0 && site.Common().IsInvoke() {
+		visited = map[*ssa.Function]bool{}
+		s.resolveEdges(fallbackGraph, fn, site, visited, targets)
+	}
+
+	return targets
+}
+
+func (s *Service) resolveEdges(graph *callgraph.Graph, fn *ssa.Function, site ssa.CallInstruction, visited map[*ssa.Function]bool, targets map[string]string) {
 	if node := graph.Nodes[fn]; node != nil {
 		for _, edge := range node.Out {
 			if edge.Site == site {
@@ -169,8 +182,6 @@ func (s *Service) targets(graph *callgraph.Graph, fn *ssa.Function, site ssa.Cal
 			}
 		}
 	}
-
-	return targets
 }
 
 func (s *Service) resolve(graph *callgraph.Graph, fn *ssa.Function, visited map[*ssa.Function]bool, targets map[string]string) {
