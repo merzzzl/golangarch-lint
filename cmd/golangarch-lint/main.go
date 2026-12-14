@@ -1,206 +1,273 @@
+// Command golangarch-lint formats policies, generates guidance and checks architecture.
 package main
 
 import (
-	"encoding/json"
-	"flag"
+	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/merzzzl/golangarch-lint/internal/config"
 	"github.com/merzzzl/golangarch-lint/internal/controller"
-	"github.com/merzzzl/golangarch-lint/internal/dto"
-)
-
-const (
-	mainExitOK         = 0
-	mainExitViolations = 1
-	mainExitError      = 2
-	mainDocsFileMode   = 0o600
+	"github.com/merzzzl/golangarch-lint/internal/models"
 )
 
 func main() {
-	args := os.Args[1:]
-	if len(args) == 0 || (args[0] != "lint" && args[0] != "docs" && args[0] != "migrate") {
-		_, _ = fmt.Fprintln(os.Stderr, "usage: golangarch-lint lint|docs|migrate [-config path] [-format text|json] [-output path] [root]")
+	const (
+		exitOperational = 2
+		exitViolation   = 1
+		docsMode        = 0o600
+	)
 
-		os.Exit(mainExitError)
+	args, stdout, stderr := os.Args[1:], os.Stdout, os.Stderr
+
+	const usage = `Usage: golangarch-lint [--format] [--docs] [--lint] [--config path] [root]
+       golangarch-lint --help
+
+  --format       Format the selected YAML configuration in place.
+  --docs         Generate GOLANGARCH.md from the configuration.
+  --lint         Check the project and print a text report.
+  --config path  Select a configuration (relative paths use the working directory).
+  --help         Show this help without loading a configuration.
+
+Actions run once in order: format, docs, lint. Root defaults to ".".
+Use double-dash flags before root. No selected action shows help.
+Exit codes: 0 success/help/warnings, 1 lint violations, 2 operational error.
+`
+
+	fail := func(message string) {
+		_, _ = fmt.Fprintln(stderr, message)
+		_, _ = fmt.Fprint(stderr, usage)
+
+		os.Exit(exitOperational)
 	}
-
-	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	configPath := flags.String("config", "", "configuration path")
-	format := flags.String("format", "text", "report format: text or json")
-
-	output := flags.String("output", "", "migration destination (default stdout; existing files are never overwritten)")
-	if err := flags.Parse(args[1:]); err != nil {
-		os.Exit(mainExitError)
-	}
-
-	if flags.NArg() > 1 || (*format != "text" && *format != "json") {
-		_, _ = fmt.Fprintln(os.Stderr, "invalid arguments")
-
-		os.Exit(mainExitError)
-	}
-
 	root := "."
-	if flags.NArg() == 1 {
-		root = flags.Arg(0)
-	}
+	configPath := ""
+	doFormat, doDocs, doLint, help, rootSeen := false, false, false, false, false
 
-	absRoot, err := filepath.Abs(root)
-	if err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, err)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "--") {
+			if strings.HasPrefix(arg, "-") || rootSeen {
+				fail("invalid argument: " + arg)
+			}
 
-		os.Exit(mainExitError)
-	}
+			root, rootSeen = arg, true
 
-	if args[0] == "migrate" {
-		root, source, target := absRoot, *configPath, *output
+			continue
+		}
 
-		if source == "" {
-			for _, name := range []string{".golangarch.yml", ".golangarch.yaml"} {
-				p := filepath.Join(root, name)
-				// #nosec G703 -- Local CLI paths are explicitly selected by the invoking user.
-				if _, err := os.Stat(p); err == nil {
-					source = p
+		if rootSeen {
+			fail("flags must precede root: " + arg)
+		}
 
-					break
+		name, value, assigned := strings.Cut(arg, "=")
+		if name == "--config" {
+			if !assigned {
+				i++
+				if i >= len(args) {
+					fail("--config requires a path")
 				}
+
+				value = args[i]
+			}
+
+			if value == "" || strings.ContainsAny(value, "\r\n") {
+				fail("--config requires a nonempty single-line path")
+			}
+
+			configPath = value
+
+			continue
+		}
+
+		var destination *bool
+
+		switch name {
+		case "--format":
+			destination = &doFormat
+		case "--docs":
+			destination = &doDocs
+		case "--lint":
+			destination = &doLint
+		case "--help":
+			destination = &help
+		default:
+			fail("unknown flag: " + name)
+		}
+
+		enabled := true
+
+		if assigned {
+			var err error
+
+			enabled, err = strconv.ParseBool(value)
+			if err != nil {
+				fail("invalid boolean flag: " + arg)
 			}
 		}
 
-		// #nosec G703 -- Local CLI paths are explicitly selected by the invoking user.
-		data, err := os.ReadFile(source)
-		if err != nil {
-			_, _ = fmt.Fprintln(os.Stderr, err)
-
-			os.Exit(mainExitError)
-		}
-
-		migrated, notes, err := (&config.Config{}).Migrate(data)
-		if err != nil {
-			_, _ = fmt.Fprintln(os.Stderr, err)
-
-			os.Exit(mainExitError)
-		}
-
-		for _, note := range notes {
-			_, _ = fmt.Fprintf(os.Stderr, "migration warning: %s\n", note)
-		}
-
-		if target == "" {
-			if _, err := os.Stdout.Write(migrated); err != nil {
-				_, _ = fmt.Fprintln(os.Stderr, err)
-
-				os.Exit(mainExitError)
-			}
-
-			os.Exit(mainExitOK)
-		}
-
-		// #nosec G703 -- Local CLI paths are explicitly selected by the invoking user.
-		file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mainDocsFileMode)
-		if err != nil {
-			_, _ = fmt.Fprintln(os.Stderr, err)
-
-			os.Exit(mainExitError)
-		}
-
-		_, writeErr := file.Write(migrated)
-		closeErr := file.Close()
-
-		if writeErr != nil {
-			_, _ = fmt.Fprintln(os.Stderr, writeErr)
-
-			os.Exit(mainExitError)
-		}
-
-		if closeErr != nil {
-			_, _ = fmt.Fprintln(os.Stderr, closeErr)
-
-			os.Exit(mainExitError)
-		}
-
-		os.Exit(mainExitOK)
+		*destination = enabled
 	}
 
-	cfg, err := config.Load(absRoot, *configPath)
+	if help || (!doFormat && !doDocs && !doLint) {
+		if _, err := fmt.Fprint(stdout, usage); err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+
+			os.Exit(exitOperational)
+		}
+
+		return
+	}
+
+	root, err := filepath.Abs(root)
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "config error: %v\n", err)
+		_, _ = fmt.Fprintln(stderr, err)
 
-		os.Exit(mainExitError)
+		os.Exit(exitOperational)
 	}
 
-	ctrl := controller.New(cfg)
+	var document config.LoadMetadata
 
-	if args[0] == "docs" {
-		target := filepath.Join(absRoot, "GOLANGARCH.md")
-		// #nosec G703 -- Local CLI paths are explicitly selected by the invoking user.
-		if err := os.WriteFile(target, []byte(ctrl.Docs()), mainDocsFileMode); err != nil {
-			_, _ = fmt.Fprintln(os.Stderr, err)
-
-			os.Exit(mainExitError)
+	cfg, err := config.Load(root, configPath, config.LoadOptions{Raw: doFormat, Metadata: &document})
+	if err != nil {
+		if doFormat {
+			fail("format error: " + err.Error())
 		}
 
-		_, _ = fmt.Fprintf(os.Stdout, "GOLANGARCH.md generated at %s\n", target)
+		_, _ = fmt.Fprintf(stderr, "config error: %v\n", err)
 
-		os.Exit(mainExitOK)
+		os.Exit(exitOperational)
 	}
 
-	rep := &dto.Report{Violations: []dto.Violation{}}
-	if err := ctrl.Lint(absRoot, rep); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "error: %v\n", err)
+	if validationErr := cfg.Validate(); validationErr != nil {
+		if doFormat {
+			fail("format error: " + validationErr.Error())
+		}
 
-		os.Exit(mainExitError)
+		_, _ = fmt.Fprintf(stderr, "config error: %v\n", validationErr)
+
+		os.Exit(exitOperational)
 	}
 
-	for i := range rep.Violations {
-		if rep.Violations[i].Severity == "warning" {
-			rep.WarningCount++
+	ctrl := controller.New()
+	invocation := models.Invocation{Root: root, ConfigPath: configPath}
+
+	if doFormat {
+		formattedPath, formatErr := ctrl.Format(cfg, document)
+		if formatErr != nil {
+			fail("format error: " + formatErr.Error())
+		}
+
+		if _, writeErr := fmt.Fprintf(stdout, "Configuration formatted at %s\n", formattedPath); writeErr != nil {
+			fail(writeErr.Error())
+		}
+	}
+
+	if !doDocs && !doLint {
+		return
+	}
+
+	if doFormat {
+		// Docs/lint need the effective module-aware policy after raw formatting.
+		cfg, err = config.Load(root, configPath)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "config error: %v\n", err)
+
+			os.Exit(exitOperational)
+		}
+
+		if validationErr := cfg.Validate(); validationErr != nil {
+			_, _ = fmt.Fprintf(stderr, "config error: %v\n", validationErr)
+
+			os.Exit(exitOperational)
+		}
+	}
+
+	if doDocs {
+		markdown, docsErr := ctrl.Docs(cfg, invocation)
+		if docsErr != nil {
+			fail(docsErr.Error())
+		}
+
+		target := filepath.Join(root, "GOLANGARCH.md")
+
+		outputRoot, err := os.OpenRoot(root)
+		if err != nil {
+			fail(err.Error())
+		}
+
+		writeErr := outputRoot.WriteFile("GOLANGARCH.md", []byte(markdown), docsMode)
+		if writeErr == nil {
+			writeErr = outputRoot.Chmod("GOLANGARCH.md", docsMode)
+		}
+
+		if err := errors.Join(writeErr, outputRoot.Close()); err != nil {
+			fail(err.Error())
+		}
+
+		if _, err := fmt.Fprintf(stdout, "GOLANGARCH.md generated at %s\n", target); err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+
+			os.Exit(exitOperational)
+		}
+	}
+
+	if !doLint {
+		return
+	}
+
+	report := &models.Report{Violations: []models.Violation{}, Count: 0, WarningCount: 0}
+	if err := ctrl.Lint(root, cfg, report); err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+
+		os.Exit(exitOperational)
+	}
+
+	for i := range report.Violations {
+		if report.Violations[i].Severity == "warning" {
+			report.WarningCount++
 		} else {
-			rep.Violations[i].Severity = "error"
-			rep.Count++
+			report.Violations[i].Severity = "error"
+			report.Count++
 		}
 	}
 
-	sort.Slice(rep.Violations, func(i, j int) bool {
-		a, b := rep.Violations[i], rep.Violations[j]
+	slices.SortFunc(report.Violations, func(a, b models.Violation) int {
 		if a.Path != b.Path {
-			return a.Path < b.Path
+			return cmp.Compare(a.Path, b.Path)
 		}
 
 		if a.Pos != b.Pos {
-			return a.Pos < b.Pos
+			return cmp.Compare(a.Pos, b.Pos)
 		}
 
 		if a.Check != b.Check {
-			return a.Check < b.Check
+			return cmp.Compare(a.Check, b.Check)
 		}
 
-		return a.Message < b.Message
+		return cmp.Compare(a.Message, b.Message)
 	})
 
-	if *format == "json" {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
+	for _, v := range report.Violations {
+		if _, err := fmt.Fprintf(stdout, "%s: %s [%s] %s\n", v.Pos, v.Severity, v.Check, v.Message); err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
 
-		if err := enc.Encode(rep); err != nil {
-			_, _ = fmt.Fprintln(os.Stderr, err)
-
-			os.Exit(mainExitError)
+			os.Exit(exitOperational)
 		}
-	} else {
-		for _, v := range rep.Violations {
-			_, _ = fmt.Fprintf(os.Stdout, "%s: %s [%s] %s\n", v.Pos, v.Severity, v.Check, v.Message)
-		}
-
-		_, _ = fmt.Fprintf(os.Stdout, "%d error(s), %d warning(s)\n", rep.Count, rep.WarningCount)
 	}
 
-	if rep.Count > 0 {
-		os.Exit(mainExitViolations)
+	if _, err := fmt.Fprintf(stdout, "%d error(s), %d warning(s)\n", report.Count, report.WarningCount); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+
+		os.Exit(exitOperational)
 	}
 
-	os.Exit(mainExitOK)
+	if report.Count > 0 {
+		os.Exit(exitViolation)
+	}
 }

@@ -1,351 +1,72 @@
-version: 2
+version: 'draft-01'
+layouts:
+  files:
+    - &common
+      for: ['*']
+      funcs: ['${private_prefix}', '${private_prefix}[a-zA-Z]*', '[A-Z]*.${private_prefix}*']
+    - &package_vars
+      for: ['package.go']
+      vars: ['Err*', '[a-z]*']
+      consts: ['[a-z]*']
+  service: &service
+    - *common
+    - <<: *package_vars
+      types: ['Service', '[a-z]*']
+      funcs: ['New', 'Service.Run']
+  controller: &controller
+    - *common
+    - <<: *package_vars
+      types: ['Controller', '[a-z]*']
+      funcs: ['New']
+    - for: ['lint.go', 'docs.go', 'format.go']
+      funcs: ['Controller.${public_prefix}', '${private_prefix}*', 'Controller.${private_prefix}*']
+  config: &config
+    - *common
+    - for: ['types.go']
+      types: ['[A-Z]*']
+      funcs: ['[A-Z]*.UnmarshalYAML']
+    - <<: *package_vars
+      funcs: ['Load', 'Config.Validate', 'Config.Format']
 rules:
-  - scope:
-      path: cmd/golangarch-lint
-    layout:
-      directories:
-        flat: true
-        subdirs: false
-      filenames: [main.go]
-      binding: {}
-    declarations:
-      types: []
-      vars:
-        exported: []
-        unexported: ["*"]
-      consts:
-        exported: []
-        unexported: ["*"]
-      funcs:
-        exported: []
-        unexported: [main]
+  - for: ['cmd/golangarch-lint']
     imports:
-      - $module/internal/config
-      - $module/internal/controller
-      - $module/internal/dto
-    signatures:
-      unexported:
-        receiver: false
-        inputs: []
-        outputs: []
-
-  - scope:
-      path: internal/dto
+      - '${root}/internal/config'
+      - '${root}/internal/controller'
+      - '${root}/internal/models'
     layout:
-      directories:
-        flat: true
-        subdirs: false
-      binding:
-        name: true
-        receiver: false
-    declarations:
-      types:
-        exported: ["*"]
-        unexported: []
-      vars: []
-      consts: []
-      funcs: []
+      - for: ['main.go']
+        funcs: ['main']
+  - for: ['internal/models']
+    layout:
+      - for: ['*']
+        types: ['${public_prefix}']
+  - for: ['internal/helpers']
+    layout:
+      - for: ['*']
+        funcs: ['${public_prefix}']
+  - for: ['internal/config']
     imports:
-      - golang.org/x/tools/go/packages
-
-  - scope:
-      path: internal/helpers
-    layout:
-      directories:
-        flat: true
-        subdirs: false
-      binding:
-        name: true
-        receiver: false
-    declarations:
-      types: []
-      vars:
-        exported: []
-        unexported: ["*"]
-      consts:
-        exported: []
-        unexported: ["*"]
-      funcs:
-        exported: ["*"]
-        unexported: []
-    imports: []
-    signatures:
-      exported:
-        receiver: false
-        inputs: []
-        outputs: []
-
-  - scope:
-      path: internal/config
-    layout:
-      directories:
-        flat: true
-        subdirs: false
-      binding:
-        name: false
-        receiver: true
-    declarations:
-      types:
-        exported: ["*"]
-        unexported: []
-      vars: []
-      consts: []
-      funcs: ["*"]
+      - 'gopkg.in/yaml.v3'
+    layout: *config
+  - for: ['internal/controller']
     imports:
-      - gopkg.in/yaml.v3
-      - $module/internal/migrations
-      - $module/internal/helpers
-    signatures:
-      exported:
-        receiver: true
-        inputs: [$module/internal/config]
-        outputs: [$module/internal/config]
-      unexported:
-        receiver: true
-        inputs: [$module/internal/config]
-        outputs: [$module/internal/config]
-
-  - scope:
-      path: internal/config/package.go
-    layout:
-      binding: {}
-    declarations:
-      types: []
-      vars:
-        exported: ["Err*"]
-        unexported: []
-      consts: []
-      funcs:
-        exported: [Load]
-        unexported: []
+      - '${root}/internal/config'
+      - '${root}/internal/models'
+      - '${root}/internal/services/*'
+    layout: *controller
+  - for: ['internal/services/*']
     imports:
-      - $module/internal/helpers
-    signatures:
-      exported:
-        receiver: false
-        inputs: []
-        outputs: [$module/internal/config]
-
-  - scope:
-      path: internal/controller
-    layout:
-      directories:
-        flat: true
-        subdirs: false
-      binding:
-        name: false
-        receiver: true
-    declarations:
-      types:
-        exported: [Controller]
-        unexported: []
-      vars: []
-      consts: []
-      funcs:
-        exported: [Lint, Docs]
-        unexported: []
-    imports:
-      - $module/internal/config
-      - $module/internal/dto
-      - $module/internal/services/*
-      - golang.org/x/tools/go/packages
-      - $module/internal/helpers
-    signatures:
-      exported:
-        receiver: true
-        inputs:
-          - $module/internal/config
-          - $module/internal/dto
-        outputs:
-          - $module/internal/dto
-      unexported:
-        receiver: true
-        inputs:
-          - $module/internal/config
-          - $module/internal/dto
-          - $module/internal/services/*
-          - golang.org/x/tools/go/packages
-        outputs:
-          - $module/internal/dto
-          - $module/internal/services/*
-          - golang.org/x/tools/go/packages
-
-  - scope:
-      path: internal/controller/package.go
-    layout:
-      binding: {}
-    declarations:
-      types: []
-      vars:
-        exported: ["Err*"]
-        unexported: []
-      consts: []
-      funcs:
-        exported: [New]
-        unexported: []
-    imports:
-      - $module/internal/config
-      - $module/internal/dto
-      - $module/internal/services/*
-      - $module/internal/helpers
-    signatures:
-      exported:
-        receiver: false
-        inputs:
-          - $module/internal/config
-          - $module/internal/dto
-        outputs:
-          - $module/internal/controller
-
-  - scope:
-      path: internal/services
-      ignore:
-        - "**/*_test.go"
-    layout:
-      directories:
-        flat: false
-        subdirs: true
-      binding:
-        name: true
-        receiver: false
-
-  - scope:
-      path: internal/services/*
-      ignore:
-        - "**/*_test.go"
-    layout:
-      filenames: [package.go, run.go]
-      directories:
-        flat: true
-        subdirs: false
-      binding: {}
-    declarations:
-      types: []
-      vars: []
-      consts: []
-    imports:
-      - $module/internal/dto
-      - $module/internal/helpers
-      - $module/internal/config
-      - gopkg.in/yaml.v3
-      - golang.org/x/tools/**
-    signatures:
-      exported:
-        receiver: true
-        inputs:
-          - $module/internal/dto
-        outputs:
-          - $module/internal/dto
-      unexported:
-        receiver: true
-
-  - scope:
-      path: internal/services/*/package.go
-    layout:
-      binding: {}
-    declarations:
-      types:
-        exported: [Service]
-        unexported: []
-      vars:
-        exported: ["Err*"]
-        unexported: []
-      consts: []
-      funcs:
-        exported: [New]
-        unexported: []
-    imports:
-      - $module/internal/config
-      - $module/internal/dto
-      - $module/internal/helpers
-    signatures:
-      exported:
-        receiver: false
-        inputs:
-          - $module/internal/config
-          - $module/internal/dto
-        outputs:
-          - $module/internal/services/*
-
-  - scope:
-      path: internal/services/*/run.go
-    layout:
-      binding: {}
-    declarations:
-      types: []
-      vars: []
-      consts: []
-      funcs:
-        exported: [Run]
-        unexported: ["*"]
-    imports:
-      - $module/internal/config
-      - $module/internal/dto
-      - $module/internal/helpers
-      - golang.org/x/tools/**
-    signatures:
-      exported:
-        receiver: true
-        inputs: [$module/internal/dto]
-        outputs: [$module/internal/dto]
-      unexported:
-        receiver: true
-        inputs:
-          - $module/internal/config
-          - $module/internal/dto
-          - golang.org/x/tools/**
-        outputs:
-          - $module/internal/dto
-          - golang.org/x/tools/**
-
-  - scope:
-      path: internal/migrations
-    layout:
-      directories:
-        flat: true
-        subdirs: false
-      filenames:
-        - package.go
-        - "v[0-9]*.go"
-      binding:
-        name: false
-        receiver: true
-    declarations:
-      types:
-        exported: ["V[0-9]*"]
-        unexported: []
-      vars: []
-      consts: []
-      funcs:
-        exported: [Migrate]
-        unexported: ["*"]
-    imports: [gopkg.in/yaml.v3]
-    signatures:
-      exported:
-        receiver: true
-        inputs: []
-        outputs: []
-      unexported:
-        receiver: true
-        inputs: [$module/internal/migrations]
-        outputs: [$module/internal/migrations]
-
-  - scope:
-      path: internal/migrations/package.go
-    layout:
-      binding: {}
-    declarations:
-      types: []
-      vars:
-        exported: ["Err*"]
-        unexported: []
-      consts: []
-      funcs:
-        exported: [Migrate]
-        unexported: []
-    imports: [gopkg.in/yaml.v3]
-    signatures:
-      exported:
-        receiver: false
-        inputs: []
-        outputs: []
+      - '${root}/internal/models'
+      - '${root}/internal/helpers'
+      - 'golang.org/x/**'
+    layout: *service
+ast:
+  - name: cli
+    for: ['cmd/golangarch-lint']
+    depends: [controller]
+  - name: controller
+    for: ['internal/controller']
+    depends: [services]
+  - name: services
+    for: ['internal/services/*']
+    depends: []

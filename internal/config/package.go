@@ -1,3 +1,4 @@
+// Package config loads, validates and formats draft-01 architecture policies.
 package config
 
 import (
@@ -5,52 +6,81 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
+const versionCurrent Version = "draft-01"
+
+// Configuration errors distinguish invalid policies from filesystem failures.
 var (
-	ErrInvalidFilenames   = errors.New("invalid filenames pattern")
 	ErrUnsupportedVersion = errors.New("unsupported config version")
 	ErrMultipleDocuments  = errors.New("config must contain exactly one YAML document")
 	ErrConfigNotFound     = errors.New("config not found")
-	ErrPathRequired       = errors.New("path is required")
-	ErrOverlappingPaths   = errors.New("overlapping paths")
-	ErrInvalidFileBinding = errors.New("invalid file-binding")
-	ErrInvalidMode        = errors.New("invalid mode")
-	ErrInvalidAllowMode   = errors.New("invalid allow mode")
 	ErrModuleNotFound     = errors.New("module path not found in go.mod")
+	ErrPatternType        = errors.New("pattern must be a YAML string")
+	ErrLoadOptions        = errors.New("expected at most one configuration options value")
+	ErrLayerName          = errors.New("expected nonempty exact layer name")
+	ErrDuplicateLayer     = errors.New("duplicate layer")
+	ErrUnknownLayer       = errors.New("unknown layer")
+	ErrFileSelector       = errors.New("expected package directory, not file selector")
+	ErrBranchDeclarations = errors.New("layout branch cannot contain declaration lists")
+	ErrEmptySelector      = errors.New("expected nonempty array")
+	ErrRelativePath       = errors.New("expected relative path")
+	ErrParentTraversal    = errors.New("parent traversal is forbidden")
+	ErrRootPlaceholder    = errors.New("$module is unsupported; use ${root} in imports")
+	ErrPlaceholder        = errors.New("unknown or misplaced placeholder")
+	ErrFormatSemantics    = errors.New("formatting would change configuration semantics")
 )
 
-// Load discovers (when configPath is empty), reads, substitutes $module,
-// parses and validates the config for the project at root.
-func Load(root, configPath string) (*Config, error) {
-	if configPath == "" {
-		names := []string{".golangarch.yml", ".golangarch.yaml"}
+// Load strictly decodes a policy, resolving module imports unless Raw is selected.
+// Call Validate on the result before using it. Load never formats or writes.
+func Load(root, configPath string, options ...LoadOptions) (*Config, error) {
+	if len(options) > 1 {
+		return nil, ErrLoadOptions
+	}
 
-		for _, name := range names {
-			p := filepath.Join(root, name)
-			if _, err := os.Stat(p); err == nil {
-				configPath = p
+	data, filename, err := readConfig(root, configPath)
+	if err != nil {
+		return nil, err
+	}
 
-				break
-			}
+	cfg, err := configParse(data)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(options) == 1 {
+		option := options[0]
+		if option.Metadata != nil {
+			option.Metadata.Path = filename
+			option.Metadata.Data = data
 		}
 
-		if configPath == "" {
-			return nil, fmt.Errorf("%w: tried %v in %s", ErrConfigNotFound, names, root)
+		if option.Raw {
+			return cfg, nil
 		}
 	}
 
-	modData, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	module, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
 		return nil, fmt.Errorf("reading go.mod: %w", err)
 	}
 
 	modulePath := ""
 
-	for line := range strings.SplitSeq(string(modData), "\n") {
-		if mod, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
-			modulePath = strings.TrimSpace(mod)
+	for line := range strings.SplitSeq(string(module), "\n") {
+		const commentParts = 2
+
+		fields := strings.Fields(strings.SplitN(line, "//", commentParts)[0])
+		if len(fields) == 2 && fields[0] == "module" {
+			modulePath = fields[1]
+			if strings.HasPrefix(modulePath, `"`) {
+				modulePath, err = strconv.Unquote(modulePath)
+				if err != nil {
+					return nil, fmt.Errorf("reading module path: %w", err)
+				}
+			}
 
 			break
 		}
@@ -60,23 +90,19 @@ func Load(root, configPath string) (*Config, error) {
 		return nil, ErrModuleNotFound
 	}
 
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		return nil, fmt.Errorf("reading config: %w", err)
-	}
-
-	content := strings.ReplaceAll(string(data), "$module", modulePath)
-
-	var parser Config
-
-	cfg, notes, err := parser.Parse([]byte(content))
-	if err != nil {
-		return nil, err
-	}
-
-	for _, note := range notes {
-		_, _ = fmt.Fprintf(os.Stderr, "migration warning: %s\n", note)
+	for i := range cfg.Rules {
+		for j := range cfg.Rules[i].Imports {
+			cfg.Rules[i].Imports[j] = strings.ReplaceAll(cfg.Rules[i].Imports[j], "${root}", modulePath)
+		}
 	}
 
 	return cfg, nil
 }
+
+// Format returns canonical YAML bytes without writing files or requiring a module.
+func (*Config) Format(data []byte) ([]byte, error) {
+	return formatBytes(data)
+}
+
+// Validate checks the already loaded model without decoding input or performing IO.
+func (c *Config) Validate() error { return c.configValidate() }

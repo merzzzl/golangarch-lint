@@ -4,78 +4,93 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
-	"path/filepath"
+	"strings"
 
-	"github.com/merzzzl/golangarch-lint/internal/config"
-	"github.com/merzzzl/golangarch-lint/internal/dto"
+	"github.com/merzzzl/golangarch-lint/internal/helpers"
+	"github.com/merzzzl/golangarch-lint/internal/models"
 )
 
-func (s *Service) Run(input *dto.ASTInput, scope *dto.Scope, rep *dto.Report) error {
-	for i := range input.Packages {
-		pkg := &input.Packages[i]
-		for j, file := range pkg.Files {
-			rel, err := filepath.Rel(scope.Root, pkg.GoFiles[j])
-			if err != nil {
-				return fmt.Errorf("declarations path: %w", err)
+func (s *Service) runChecks(input *models.ASTInput, sources *models.SourceSet[models.Layout, models.Patterns], rep *models.Report) {
+	for rel, selection := range sources.Files {
+		for _, rule := range selection.Layouts {
+			lists := map[string][]string{}
+			valid := true
+
+			for i, list := range []*models.Patterns{rule.Options.Types, rule.Options.Vars, rule.Options.Consts, rule.Options.Funcs} {
+				kind := []string{"type", "var", "const", "func"}[i]
+
+				if list == nil {
+					continue
+				}
+
+				for _, pattern := range *list {
+					expanded, err := expandPrefix(pattern, rel)
+					if err != nil {
+						rep.Violations = append(rep.Violations, models.Violation{
+							Severity: "error", Check: "layout-prefix", Rule: rule.Path, Path: rel, Pos: rel,
+							Message: fmt.Sprintf("%s: %v", rule.Path, err),
+						})
+						valid = false
+
+						break
+					}
+
+					lists[kind] = append(lists[kind], expanded)
+				}
 			}
 
-			rel = filepath.ToSlash(rel)
-			for _, idx := range scope.Files[rel] {
-				s.checkFile(input.Fset, file, rel, idx, rep)
+			if valid {
+				s.runCheckFile(input, rel, rule.Path, lists, rep)
 			}
 		}
 	}
-
-	return nil
 }
 
-func (s *Service) checkFile(fset *token.FileSet, file *ast.File, rel string, idx int, rep *dto.Report) {
-	r := s.rules[idx].Options
-
-	for _, decl := range file.Decls {
+func (s *Service) runCheckFile(input *models.ASTInput, rel, address string, lists map[string][]string, rep *models.Report) {
+	for _, decl := range input.Files[rel].Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
-			s.checkDeclaration(fset, d.Name, r.Funcs, "func", rel, idx, rep)
+			name := d.Name.Name
+			if d.Recv != nil {
+				name = receiverName(d.Recv.List[0].Type) + "." + name
+			}
+
+			s.runCheckName(input, rel, address, "func", name, d.Name.Pos(), lists["func"], rep)
 		case *ast.GenDecl:
 			for _, spec := range d.Specs {
 				switch v := spec.(type) {
 				case *ast.TypeSpec:
-					s.checkDeclaration(fset, v.Name, r.Types, "type", rel, idx, rep)
+					s.runCheckName(input, rel, address, "type", v.Name.Name, v.Name.Pos(), lists["type"], rep)
 				case *ast.ValueSpec:
-					filter := r.Vars
 					kind := "var"
-
 					if d.Tok == token.CONST {
-						filter = r.Consts
 						kind = "const"
 					}
 
 					for _, name := range v.Names {
-						s.checkDeclaration(fset, name, filter, kind, rel, idx, rep)
+						s.runCheckName(input, rel, address, kind, name.Name, name.Pos(), lists[kind], rep)
 					}
 				default:
+					// Import specs are checked by the independent imports service.
 				}
 			}
 		default:
+			// Only functions and grouped declarations are checked.
 		}
 	}
 }
 
-func (s *Service) checkDeclaration(fset *token.FileSet, name *ast.Ident, visibility config.Visibility, kind, rel string, idx int, rep *dto.Report) {
-	filter := visibility.Unexported
-	if name.IsExported() {
-		filter = visibility.Exported
+func (*Service) runCheckName(input *models.ASTInput, rel, address, kind, name string, position token.Pos, allow []string, rep *models.Report) {
+	for _, pattern := range allow {
+		if helpers.GlobMatch(pattern, name) {
+			return
+		}
 	}
 
-	if !filter.Matches(name.Name) {
-		s.reportViolation(fset, name.Pos(), rel, idx, kind+"-decl-denied", fmt.Sprintf("%s %q is not allowed by declarations", kind, name.Name), rep)
-	}
-}
-
-func (s *Service) reportViolation(fset *token.FileSet, pos token.Pos, rel string, idx int, check, message string, rep *dto.Report) {
-	p := fset.Position(pos)
-	rep.Violations = append(rep.Violations, dto.Violation{
-		Severity: "error", Check: check, Rule: s.rules[idx].Path, Path: rel,
-		Pos: fmt.Sprintf("%s:%d:%d", rel, p.Line, p.Column), Message: message,
+	pos := input.Fset.Position(position)
+	rep.Violations = append(rep.Violations, models.Violation{
+		Severity: "error", Check: kind + "-decl-denied", Rule: address, Path: rel,
+		Pos:     fmt.Sprintf("%s:%d:%d", rel, pos.Line, pos.Column),
+		Message: fmt.Sprintf("%s %q is not allowed by %s (allowed: %s)", kind, name, address, strings.Join(allow, ", ")),
 	})
 }

@@ -2,57 +2,128 @@
 
 [Documentation index](README.md)
 
-## Installation
+Build from this checkout:
 
 ```sh
-go install github.com/merzzzl/golangarch-lint/cmd/golangarch-lint@latest
+go build -o golangarch-lint ./cmd/golangarch-lint
+./golangarch-lint --lint .
+./golangarch-lint --docs .
+./golangarch-lint --format --docs --lint .
+./golangarch-lint --help
 ```
 
-From this repository, commands can also be run with `go run ./cmd/golangarch-lint` instead of `golangarch-lint`.
+Actions are `--format`, `--docs` and `--lint`. Select any combination; each runs
+once, always in order format → docs → lint, regardless of flag order.
+Use only double-dash flags before the optional root (default `.`).
+No action or valid `--help` prints help to stdout and exits 0 without loading
+configuration. Invalid arguments print an error and help to stderr, exiting 2.
+Old subcommands, single-dash flags, `--json`, report-format and `--output` options
+are not supported.
 
-## Commands
+Configuration discovery tries `.golangarch.yml`, then `.golangarch.yaml`.
+An explicit `--config path` or `--config=path` is working-directory-relative, not
+root-relative. Quote paths containing spaces:
 
 ```sh
-golangarch-lint lint [-config path] [-format text|json] [root]
-golangarch-lint docs [-config path] [root]
-golangarch-lint migrate [-config path] [-output path] [root]
+./golangarch-lint --docs --lint --config 'config/architecture rules.yml' .
 ```
 
-`root` defaults to the current directory and should contain the project's `go.mod`. Put flags before the positional root argument. Without `-config`, the tool looks for `.golangarch.yml`, then `.golangarch.yaml`, in that root. An explicit relative `-config` or `-output` path is relative to the working directory.
+Only `version: 'draft-01'` is accepted. Docs and lint require root go.mod;
+format requires neither go.mod nor source/type loading.
+Operational errors stop subsequent actions. Already completed writes are not
+rolled back. Format alone never writes Markdown; docs alone never changes YAML.
 
-```sh
-golangarch-lint lint .
-golangarch-lint lint -config configs/architecture.yml -format json .
-```
+Without `ast`, lint reads selected source AST without compiling or fetching dependencies.
+Source syntax errors fail; type errors do not. Test and hidden files are skipped,
+but platform/build-tag variants are checked regardless of the current build.
 
-Go package loading uses the current build environment. Dependencies must be available; package compilation errors stop the analysis. Test files are excluded from architecture checks. Filesystem layout checks can still see non-test Go files excluded by build tags, while type and call analysis covers the loaded build.
+Root `for` selects packages, never files; exact paths do not include subpackages.
+An optional nonempty `ast` block enables typed layer checks for the active build,
+using the Go toolchain and dependencies. `rules: []` does not disable AST checks.
+Loader/type failures return exit code 2. See [AST layers and hints](ast.md).
 
-## Results and CI
+Exit codes: 0 means no errors (warnings allowed), 1 means policy violations,
+2 means invalid arguments/configuration, filesystem/parser or output failure.
+Reports are text only, with each finding's location, severity, check and message,
+followed by error/warning counters. Internally each finding also retains the
+exact applied configuration node. Results are sorted by path/pos/check/message.
+`rule-overlap` is a warning; all matching ordinary policies are still enforced.
 
-| Exit code | Meaning |
-| --- | --- |
-| `0` | No errors; warnings may be present |
-| `1` | Architecture violations |
-| `2` | Invalid arguments/configuration or loading/runtime failure |
+`--docs` creates/replaces GOLANGARCH.md (mode 0600) with natural-language instructions, not a
+compliance report. It requires valid config/go.mod but never parses source.
+The generated DO NOT EDIT document includes a self-contained validation reference,
+natural package/file/layer headings and the regeneration command for the same
+configuration, shell-quoted relative to the project root.
+Regenerate after changing configuration. Do not edit the document manually.
 
-```sh
-golangarch-lint lint -format json . > architecture-report.json
-```
+`--format` uses the [canonical YAML style](configuration.md#canonical-formatting),
+preserving all keys, missing/null/empty values, anchors/aliases, comments and
+permissions. It does not add agent guidance; only a fully recognized managed
+header from earlier output is removed. Symlink configuration files are rejected.
 
-A successful empty JSON report is:
+## Repository quality and coverage
 
-```json
-{"violations": [], "count": 0, "warning_count": 0}
-```
+There are four Make commands: `build`, `install`, `test`, `lint`.
+`make test` collects normal/unit/integration/CLI coverage and runs race tests.
+`make lint` builds the CLI, validates `.golangci.yml`, runs analyzer/formatter
+probes, vet and pinned golangci-lint v2.16.0, then checks the real ARCH policy
+including AST. It does not fix sources, format YAML or regenerate Markdown.
+No globally installed golangci-lint is needed: the script uses `go run`.
+The linter itself requires Go 1.26; the application targets Go 1.25.
 
-Each violation has `severity`, `check`, `rule`, `path`, `pos` and `message`. `count` counts errors, not warnings. Examples of checks are `import-denied`, `call-denied`, `call-unresolved` and `layout-scattered`. Preserve the command's exit status in CI; warning-only reports succeed.
+The policy has 82 active linters, 33 disabled and four formatters.
+`.golangci.yml` and the Makefile version pin are the sources of truth, not
+parallel manifests. Isolated clean/negative probes must produce their expected
+diagnostics; loader/config errors never count as a pass. Formatter probes
+check the current rewrites and idempotence outside the source tree.
+Use `LINT_OUTPUT_DIR=/outside/source/artifacts make lint` to keep probe outputs.
+ARCH warnings remain visible; only errors fail its gate.
 
-## Instructions for AI agents
+The agreed policy uses `default: all`; review the inventory diff whenever
+`GOLANGCI_VERSION` changes rather than automatically accepting a different catalog.
+Revive enables all rules except line-length-limit, add-constant,
+cognitive-complexity, cyclomatic, function-length and max-public-structs.
+Gocritic, staticcheck and govet enable their available internal checks.
+Gosec uses low/low with explicit G204/G304/G306 exclusions: the CLI intentionally
+reads user-selected paths and launches Go/CLI processes, and permission fixtures
+must exercise 0640/0644. These exclusions are a policy choice, not a claim that
+arbitrary file/process operations are always safe. Other security rules remain
+active. Additional exceptions require review; tests/packages are not excluded
+wholesale.
 
-```sh
-golangarch-lint docs .
-```
+Enabled does not mean every linter has applicable code: testify/slog/HTTP checks
+may be idle in this project, and importas needs alias rules to enforce an alias
+policy. A zero-finding run alone is not proof of complete coverage.
 
-This creates or replaces `GOLANGARCH.md` in the project root. The file describes the effective configuration in natural language, including call restrictions and warning behavior. Both shorthand and full configuration forms produce equivalent instructions. Regenerate it after changing the config. The command renders instructions; it does not verify that project code complies.
+`make test` runs all production packages with atomic statement counters and
+also instruments the CLI binaries used by subprocess tests. Each child has its
+own GOCOVERDIR. Native `go tool covdata` merges the unit/integration and child
+data before `go tool cover` calculates the final percentages, without counting
+the same production block twice. Intermediate `go test` package percentages do
+not yet include those CLI counters.
 
-For conversion commands, see [migration](migration.md).
+The script prints the final weighted total and package/function coverage and
+the directory containing its text profile, HTML, JSON summary and logs.
+Artifacts go to a fresh temporary directory outside the source tree; use
+`TEST_OUTPUT_DIR=/outside/source/fresh-directory make test` to select it.
+The directory must not contain counters from another run. No coverage threshold or package
+exclusions are applied. Packages with no executable statements have no meaningful
+coverage percentage. Statement coverage is not branch coverage.
+
+### CI and badge provenance
+
+Tests run on Go 1.25 and 1.26. The golangci and ARCH workflows reuse the same
+lint script modes. All jobs default to read-only repository permissions.
+Pull requests upload coverage reports as artifacts but never publish badges.
+Only a successful trusted push to main publishes measured coverage JSON, with
+its source SHA, to the `badges` branch in an isolated `contents: write` job.
+No external coverage token is needed. Workflows ignore pushes to the badge branch.
+
+README has five badges: measured coverage, golangci status, ARCH status, latest
+published GitHub Release, and config draft-01. Coverage links to test artifacts;
+CI badges link to their workflows. The release badge is independent of the schema
+and is not a claim that the current working tree has been released.
+After the first push, verify the three GitHub runs, artifact reports and badge
+publication. Repository/branch settings must permit the isolated badge job to
+write `badges`. Until that successful run, the coverage endpoint can be unavailable
+and CI statuses unknown; local tests do not establish remote success.

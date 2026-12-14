@@ -1,18 +1,16 @@
 BINARY := golangarch-lint
+GOLANGCI_VERSION := v2.16.0
 
-.PHONY: build install lint clean
+.PHONY: build install test lint
 
 build:
-	go build -o $(BINARY) ./cmd/golangarch-lint
+	go build -o "$(BINARY)" ./cmd/golangarch-lint
 
 install:
 	go install ./cmd/golangarch-lint
 
-lint:
-	go vet ./...
-	golangci-lint run ./...
-	./$(BINARY) lint .
-	./$(BINARY) docs .
+test:
+	bash scripts/test.sh
 
-clean:
-	rm -f $(BINARY)
+lint: build
+	GOLANGCI_VERSION="$(GOLANGCI_VERSION)" bash scripts/lint.sh

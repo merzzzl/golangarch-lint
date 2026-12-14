@@ -1,0 +1,88 @@
+name: Tests and coverage
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.25', '1.26']
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: ${{ matrix.go }}.x
+      - run: make test
+        env:
+          TEST_OUTPUT_DIR: ${{ runner.temp }}/quality-${{ matrix.go }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: coverage-${{ matrix.go }}
+          path: ${{ runner.temp }}/quality-${{ matrix.go }}
+          if-no-files-found: error
+
+  publish-coverage:
+    needs: tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'merzzzl/golangarch-lint'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          path: badge-publish
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: coverage-1.26
+          path: ${{ runner.temp }}/badge-report
+      - name: Validate measured badge and publish only its JSON
+        env:
+          REPORT_DIR: ${{ runner.temp }}/badge-report
+          SOURCE_SHA: ${{ github.sha }}
+        working-directory: badge-publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["REPORT_DIR"])
+          summary = json.loads((root / "summary.json").read_text())
+          badge = json.loads((root / "coverage.json").read_text())
+          assert summary["sourceSha"] == badge["sourceSha"] == os.environ["SOURCE_SHA"]
+          assert summary["dirty"] is False
+          assert 0 <= summary["covered"] <= summary["total"] and summary["total"] > 0
+          percent = 100 * summary["covered"] / summary["total"]
+          assert abs(percent - summary["percent"]) < 0.00001
+          assert badge["schemaVersion"] == 1 and badge["label"] == "coverage"
+          assert badge["message"] == f"{percent:.2f}%"
+          assert badge["color"] == "brightgreen"
+          PY
+          if git show-ref --verify --quiet refs/remotes/origin/badges; then
+            git switch --track -c badges origin/badges
+          else
+            git switch --orphan badges
+          fi
+          cp -- "$REPORT_DIR/coverage.json" coverage.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- coverage.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update coverage for $SOURCE_SHA"
+            git push origin HEAD:refs/heads/badges
+          fi

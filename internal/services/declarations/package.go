@@ -1,12 +1,17 @@
+// Package declarations checks top-level declaration permissions.
 package declarations
 
 import (
-	"github.com/merzzzl/golangarch-lint/internal/config"
-	"github.com/merzzzl/golangarch-lint/internal/dto"
+	"github.com/merzzzl/golangarch-lint/internal/models"
 )
 
-type Service struct {
-	rules []dto.Rule[config.Declarations]
-}
+// Service validates declarations against every matching layout policy.
+type Service struct{}
 
-func New(rules []dto.Rule[config.Declarations]) *Service { return &Service{rules: rules} }
+// New constructs a declaration checker.
+func New() *Service { return &Service{} }
+
+// Run appends declaration findings for the selected syntax trees.
+func (s *Service) Run(input *models.ASTInput, sources *models.SourceSet[models.Layout, models.Patterns], rep *models.Report) {
+	s.runChecks(input, sources, rep)
+}

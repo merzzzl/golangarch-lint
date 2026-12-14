@@ -2,6 +2,7 @@ package helpers
 
 import "path"
 
+// GlobMatchSegments matches split paths, including recursive ** segments.
 func GlobMatchSegments(pat, name []string) bool {
 	for len(pat) > 0 {
 		if pat[0] == "**" {

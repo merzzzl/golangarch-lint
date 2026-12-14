@@ -1,30 +1,43 @@
 version: "2"
 run:
   go: "1.25"
+  tests: true
+  relative-path-mode: gomod
 linters:
   default: all
-  enable:
-    - wsl_v5
   disable:
-    - bodyclose
+    - arangolint
+    - clickhouselint
     - cyclop
     - depguard
     - dupl
-    - exhaustruct
+    - exhaustruct # Deprecated; exhaustruct_v5 remains enabled.
     - forbidigo
     - funlen
+    - ginkgolinter
     - gochecknoglobals
+    - gochecknoinits
     - gocognit
     - goconst
     - gocyclo
+    - goheader
+    - gomodguard # Deprecated.
+    - gomodguard_v2
     - lll
+    - loggercheck
     - maintidx
+    - mnd
     - nestif
     - noinlineerr
     - nonamedreturns
-    - tagliatelle
+    - promlinter
+    - protogetter
+    - rowserrcheck
+    - spancheck
+    - sqlclosecheck
+    - unqueryvet
     - varnamelen
-    - wsl
+    - wsl # Deprecated; wsl_v5 remains enabled.
     - zerologlint
   settings:
     decorder:
@@ -37,24 +50,15 @@ linters:
     errorlint:
       asserts: false
     gocritic:
-      disabled-checks:
-        - unnamedResult
-        - exitAfterDefer
-      enabled-tags:
-        - diagnostic
-        - style
-        - performance
-        - experimental
+      enable-all: true
     gosec:
       excludes:
-        - G404
-        - G704
-      severity: high
-      confidence: high
+        - G204
+        - G304
+        - G306
+      severity: low
+      confidence: low
     govet:
-      disable:
-        - shadow
-        - fieldalignment
       enable-all: true
     nakedret:
       max-func-lines: 0
@@ -63,15 +67,7 @@ linters:
     revive:
       enable-all-rules: true
       rules:
-        - name: var-naming
-          disabled: true
         - name: line-length-limit
-          disabled: true
-        - name: comment-spacings
-          disabled: true
-        - name: package-comments
-          disabled: true
-        - name: exported
           disabled: true
         - name: struct-tag
           arguments:
@@ -86,27 +82,22 @@ linters:
           disabled: true
         - name: cyclomatic
           disabled: true
-        - name: confusing-results
-          disabled: true
-        - name: function-result-limit
-          disabled: true
-        - name: flag-parameter
-          disabled: true
-        - name: nested-structs
-          disabled: true
     sloglint:
       static-msg: true
       key-naming-case: snake
+    staticcheck:
+      checks:
+        - all
     testifylint:
       enable-all: true
     unused:
       local-variables-are-used: false
 output:
   show-stats: true
-
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
+  uniq-by-line: false
 formatters:
   enable:
     - gci
@@ -123,4 +114,7 @@ formatters:
         - pattern: a[0:b]
           replacement: a[:b]
     gofumpt:
-      extra-rules: true
+      extra:
+        group-params: true
+        clothe-returns: true
+        balance-calls: true

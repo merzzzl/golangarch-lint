@@ -2,108 +2,69 @@
 
 [Documentation index](README.md)
 
-`layout` controls directory contents, filenames and placement of top-level declarations. Package names must also match their directory names; `main` and the project-root package are exempt from that name check.
+Layout is a closed description of permitted Go source paths. Every selected,
+non-excluded source within a layout must reach a file leaf; otherwise lint
+reports `layout-unmatched`. This is not a policy for empty directories or non-Go
+files. Allowed files need not exist.
 
-## Directories
+```yaml
+layouts:
+  service: &service
+    - for: [package.go]
+      types: [Service]
+      funcs: [New]
+    - for: [run.go]
+      funcs: ["Service.*"]
+rules:
+  - for: ["internal/services/*"]
+    layout: *service
+```
+
+Branches with `layout` match directories. Their nested `for` is relative to
+each matched directory. Leaves match files; a leaf such as `handlers/*.go` can
+span multiple path segments directly. Branches cannot contain declarations.
+Sibling rules never inherit permissions from each other.
+
+Missing layout means no placement/declaration checks. Explicit `layout: []`
+permits no sources. A leaf without declaration lists permits a file containing
+no top-level declarations. There is no single-declaration limit, special
+binding mode, required filename or consolidation warning.
+
+Exact `*` is the fallback leaf/branch selector. Use it for generic rules next
+to specific filenames; `*.go` is ordinary and will overlap specific filenames.
+See [selection](for.md).
+
+Package names must match the directory basename; `main` and the root package
+are exempt. This check uses source AST, not package compilation.
+
+## Declaration lists
+
+File leaves explicitly allow `types`, `vars`, `consts`, `funcs`.
+Omitted, null and `[]` forbid a kind; `["*"]` permits every name.
+All type declarations belong to `types`: structs, interfaces, aliases and other
+named types. Every name in a grouped declaration counts. Fields, interface
+method entries and local declarations are not checked.
+
+Ordinary functions match `Run`; methods match `Service.Run`, regardless of
+value/pointer/generic receiver syntax. `Service.*` allows only that receiver's
+methods. `Service.[A-Z]*` restricts the method part to ASCII-public names.
+`[A-Z]*` checks the beginning of the whole string and also matches Service.run.
+Receiver type existence, input/output types and compilation are not checked
+by declaration-name policies.
 
 ```yaml
 layout:
-  directories:
-    flat: true
-    subdirs: false
+  - for: ["*"]
+    types: ["${public_prefix}"]
+    vars: ["${private_prefix}*"]
+    funcs: ["${public_prefix}.*", "${private_prefix}*"]
 ```
 
-`flat` permits Go source files directly in the directory. `subdirs` permits subdirectories. They are independent and default to `true` when omitted.
+For `foo_bar.go`, public prefix is `F[oO][oO][bB][aA][rR]`, private prefix is
+`f[oO][oO][bB][aA][rR]`. Remove `.go` and non-letter/digit separators; fix the
+first letter's case and permit both simple Unicode cases thereafter. Digits
+stay literal. Platform suffixes are not removed. There is no implicit trailing
+star. Prefix use with an empty stem or a leading non-letter gives `layout-prefix`.
 
-| flat | subdirs | Structure |
-| --- | --- | --- |
-| `true` | `false` | Go files, no subdirectories |
-| `false` | `true` | Subdirectories, no direct Go files |
-| `true` | `true` | Both |
-| `false` | `false` | Neither |
-
-## Required and allowed filenames
-
-```yaml
-layout:
-  filenames: [package.go, run.go]
-```
-
-Every checked Go file must match an item, and every item must match at least one file in each scoped directory. This example requires exactly those two Go files. Empty directories can produce missing-file errors. Non-Go files and test files do not count.
-
-```yaml
-layout:
-  filenames:
-    - package.go
-    - "lint_*.go"
-```
-
-This requires `package.go` and at least one `lint_*.go`, allows multiple matching files and rejects other checked Go filenames. Patterns match basenames and cannot contain path separators. For example, `v[0-9]*.go` requires a digit after `v`, but permits arbitrary characters after that digit.
-
-Omitting `filenames` disables this check. `filenames: []` forbids checked Go files. Ignored files do not satisfy required patterns. Constraints apply even to files with their own scopes.
-
-## Binding modes
-
-| Configuration | Meaning |
-| --- | --- |
-| Omitted or `binding: {}` | No declaration-to-filename check |
-| `binding: false` | At most one top-level declaration per file |
-| `binding: {name: true}` | Group by declaration name |
-| `binding: {receiver: true}` | Group by the owning type |
-| `binding: {name: true, receiver: true}` | Each whole file may satisfy either grouping mode |
-
-An omitted partner flag does not enable another mode. `binding: true` is not supported. `false` is exactly equivalent to both flags being explicitly false:
-
-```yaml
-layout:
-  binding:
-    name: false
-    receiver: false
-```
-
-### One declaration per file
-
-`binding: false` counts top-level functions, methods, types, variables and constants. Each name in a grouped declaration counts separately. Imports, struct fields, interface methods and local declarations do not count. An empty file is allowed unless another check forbids it.
-
-### Name binding
-
-```yaml
-layout:
-  binding:
-    name: true
-    receiver: false
-```
-
-Exported declarations must match the normalized filename. Private names must start with that normalized name. Normalization ignores case, underscores and the `.go` suffix. This applies to methods, functions, types, variables and constants.
-
-In `run.go`, `Run`, `runHelper` and `runDefault` satisfy name binding. An exported `Reset` does not. Declaration and signature permissions still apply separately.
-
-### Receiver binding
-
-```yaml
-layout:
-  binding:
-    name: false
-    receiver: true
-```
-
-A type `ExampleType` belongs in `example_type.go`; its methods belong with that type. Value, pointer and generic receivers are supported. Variables and constants must start with the owning type's normalized name, such as `ExampleTypeDefault` or `exampleTypeLimit`. Plain functions still follow name binding.
-
-```go
-// example_type.go
-package example
-
-type ExampleType struct{}
-
-var exampleTypeDefault = 1
-
-func (*ExampleType) Run() {}
-```
-
-When both flags are true, the entire file must pass at least one mode. Mixing modes declaration by declaration cannot bypass restrictions.
-
-## Consolidation warnings
-
-`layout-scattered` reports a coherent group unnecessarily spread over multiple files. For example, `Run` in `run.go` and `runHelper` in `run_helper.go` can be combined. Correctly named exported `Run` and `Reset` in different files are not such a group.
-
-Warnings stay within the same effective rule and matching build constraints. Receiver-group suggestions require the type's correctly named declaration file in the package. Invalid type names or unrelated receivers remain errors. Warning-only reports exit successfully. Disabled binding and single-declaration mode do not suggest grouping.
+All matching declaration policies must pass independently. Permission in one
+does not exempt another policy, imports, layout coverage or package naming.
