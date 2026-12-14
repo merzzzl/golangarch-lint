@@ -3,13 +3,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
-mode=${1:-all}
-[[ $# -le 1 ]] || { echo "Usage: $0 [all|golangci|arch]" >&2; exit 2; }
-case "$mode" in
-  arch) exec go run ./cmd/golangarch-lint --lint . ;;
-  all|golangci) ;;
-  *) echo "Unknown lint mode: $mode" >&2; exit 2 ;;
-esac
+[[ $# == 0 ]] || { echo "Usage: $0" >&2; exit 2; }
 version=${GOLANGCI_VERSION:-$(sed -n 's/^GOLANGCI_VERSION := //p' "$root/Makefile")}
 [[ -n "$version" ]] || { echo "Missing golangci-lint version" >&2; exit 1; }
 golangci=(go run "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$version")
@@ -265,6 +259,3 @@ echo "PASS: gofmt rewrite rules"
 echo "PASS: schema, active inventory, analyzer and formatter probes"
 go vet ./...
 "${golangci[@]}" run --config "$config" ./...
-if [[ "$mode" == all ]]; then
-  go run ./cmd/golangarch-lint --lint .
-fi

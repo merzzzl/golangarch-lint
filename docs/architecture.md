@@ -45,6 +45,19 @@ provides active filenames before one typed load; root-module package hints are
 included even without source imports. Required load/type errors fail lint.
 Rules/layout exclusions do not hide those errors. See [AST dependencies](ast.md).
 
+The typed snapshot indexes SSA stores and return values once, and call targets
+once per callgraph. Store lookup preserves exact-address matching and
+`types.Identical` field-owner type matching, including aliases/generic instances.
+Unknown-value analysis lazily builds a dependency graph keyed by SSA value and
+tuple-result index. A worklist propagates open inputs backwards through cycles
+to a fixed point; completed answers are reused within that snapshot only.
+This avoids rescanning every function on each read without narrowing the SSA/VTA
+scope, suppressing unresolved warnings or dropping known forbidden targets.
+The indexes and memoized graph are released with the analysis, not cached globally.
+Callgraph-only wrapper targets still supply return values, while Store indexing
+retains the original function set. Malformed SSA/callgraph failures remain
+operational errors, not successful reports with unresolved warnings.
+
 The repository's own source conventions are defined by `.golangarch.yml`:
 Models and helpers use filename-based names, config/controller methods are
 qualified by their owning type, basic services use package.go and run.go, and

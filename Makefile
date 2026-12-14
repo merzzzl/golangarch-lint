@@ -10,7 +10,8 @@ install:
 	go install ./cmd/golangarch-lint
 
 test:
-	bash scripts/test.sh
+	bash scripts/tests-coverage.sh
 
 lint: build
-	GOLANGCI_VERSION="$(GOLANGCI_VERSION)" bash scripts/lint.sh
+	GOLANGCI_VERSION="$(GOLANGCI_VERSION)" bash scripts/golangci-lint.sh
+	bash scripts/golangarch-lint.sh

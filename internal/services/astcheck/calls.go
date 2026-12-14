@@ -31,7 +31,7 @@ func (*Service) callsCheck(s *snapshot, loaded []*packages.Package) (failure err
 	program.Build()
 	funcs := ssautil.AllFunctions(program)
 	graph := vta.CallGraph(funcs, nil)
-	flow := &flow{graph: graph, funcs: funcs}
+	flow := flowPrepare(graph, funcs)
 	calls := map[token.Pos]*ast.CallExpr{}
 
 	for _, pkg := range s.packages {
@@ -100,7 +100,7 @@ func (*Service) callsCheck(s *snapshot, loaded []*packages.Package) (failure err
 				}
 
 				if common.StaticCallee() == nil &&
-					(len(targets) == 0 || flowUnknown(flow, common.Value, map[ssa.Value]bool{})) && s.hints[call] == nil {
+					(len(targets) == 0 || flowUnknown(flow, common.Value)) && s.hints[call] == nil {
 					snapshotEmit(s, caller, common.Pos(), "ast-call-unresolved", "warning",
 						fmt.Sprintf("package %s (layer %s): dynamic call target is unresolved",
 							caller, s.policy.rules[s.policy.members[caller]].Name))

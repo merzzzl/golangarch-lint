@@ -10,6 +10,7 @@ import (
 	"golang.org/x/tools/go/callgraph"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 // Service checks layer dependencies using syntax and conservative call targets.
@@ -20,8 +21,23 @@ type Service struct {
 
 // flow tracks open inputs independently of VTA's concrete candidates.
 type flow struct {
-	graph *callgraph.Graph
-	funcs map[*ssa.Function]bool
+	graph   *callgraph.Graph
+	stores  map[ssa.Value][]ssa.Value
+	results map[*ssa.Function][][]ssa.Value
+	targets map[ssa.CallInstruction][]*ssa.Function
+	nodes   map[flowValue]*flowNode
+	fields  typeutil.Map
+}
+
+type flowValue struct {
+	value  ssa.Value
+	result int
+}
+
+type flowNode struct {
+	users    []*flowNode
+	expanded bool
+	unknown  bool
 }
 
 type hint struct {

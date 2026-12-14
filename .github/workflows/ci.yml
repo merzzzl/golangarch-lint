@@ -1,4 +1,4 @@
-name: Tests and coverage
+name: CI
 on:
   push:
     branches: [main]
@@ -8,35 +8,78 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  tests:
+  quality:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        go: ['1.25', '1.26']
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - name: Set up Go 1.25
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: ${{ matrix.go }}.x
-      - run: make test
+          go-version: 1.25.x
+      - name: tests-coverage (Go 1.25)
+        id: tests125
+        run: bash scripts/tests-coverage.sh
         env:
-          TEST_OUTPUT_DIR: ${{ runner.temp }}/quality-${{ matrix.go }}
+          TEST_OUTPUT_DIR: ${{ runner.temp }}/quality-1.25
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: always()
+        if: always() && (steps.tests125.outcome == 'success' || steps.tests125.outcome == 'failure')
         with:
-          name: coverage-${{ matrix.go }}
-          path: ${{ runner.temp }}/quality-${{ matrix.go }}
+          name: coverage-1.25
+          path: ${{ runner.temp }}/quality-1.25
+          if-no-files-found: error
+      - name: Set up Go 1.26
+        id: go126
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: 1.26.x
+      - name: tests-coverage (Go 1.26)
+        id: tests126
+        if: ${{ !cancelled() && steps.go126.outcome == 'success' }}
+        run: bash scripts/tests-coverage.sh
+        env:
+          TEST_OUTPUT_DIR: ${{ runner.temp }}/quality-1.26
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && (steps.tests126.outcome == 'success' || steps.tests126.outcome == 'failure')
+        with:
+          name: coverage-1.26
+          path: ${{ runner.temp }}/quality-1.26
+          if-no-files-found: error
+      - name: golangci-lint
+        id: golangci
+        if: ${{ !cancelled() && steps.go126.outcome == 'success' }}
+        run: bash scripts/golangci-lint.sh
+        env:
+          LINT_OUTPUT_DIR: ${{ runner.temp }}/golangci-lint
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && (steps.golangci.outcome == 'success' || steps.golangci.outcome == 'failure')
+        with:
+          name: golangci-lint-report
+          path: ${{ runner.temp }}/golangci-lint
+          if-no-files-found: error
+      - name: golangarch-lint
+        id: golangarch
+        if: ${{ !cancelled() && steps.go126.outcome == 'success' }}
+        run: bash scripts/golangarch-lint.sh | tee "$RUNNER_TEMP/arch.txt"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && (steps.golangarch.outcome == 'success' || steps.golangarch.outcome == 'failure')
+        with:
+          name: architecture-report
+          path: ${{ runner.temp }}/arch.txt
           if-no-files-found: error
 
   publish-coverage:
-    needs: tests
+    needs: quality
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'merzzzl/golangarch-lint'
     runs-on: ubuntu-latest
     permissions:

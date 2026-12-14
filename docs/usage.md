@@ -71,6 +71,13 @@ including AST. It does not fix sources, format YAML or regenerate Markdown.
 No globally installed golangci-lint is needed: the script uses `go run`.
 The linter itself requires Go 1.26; the application targets Go 1.25.
 
+The standalone scripts match their CI step names:
+`scripts/golangci-lint.sh` runs vet, golangci and its probes;
+`scripts/golangarch-lint.sh` checks the repository architecture;
+`scripts/tests-coverage.sh` collects coverage and runs race tests.
+There are no script modes: `make lint` invokes both lint scripts in order,
+and `make test` invokes the coverage script.
+
 The policy has 82 active linters, 33 disabled and four formatters.
 `.golangci.yml` and the Makefile version pin are the sources of truth, not
 parallel manifests. Isolated clean/negative probes must produce their expected
@@ -112,18 +119,27 @@ coverage percentage. Statement coverage is not branch coverage.
 
 ### CI and badge provenance
 
-Tests run on Go 1.25 and 1.26. The golangci and ARCH workflows reuse the same
-lint script modes. All jobs default to read-only repository permissions.
+One [CI workflow](../.github/workflows/ci.yml) runs all checks in a single
+read-only `quality` job on one runner: `tests-coverage` on Go 1.25, then
+`tests-coverage`, `golangci-lint` and `golangarch-lint` on Go 1.26. Each named
+step invokes its matching script, also used by Make. Independent checks still
+run after a preceding check fails, unless the run is cancelled or the required
+Go setup fails. A failed check still fails the job; reports are uploaded even
+on check failure.
 Pull requests upload coverage reports as artifacts but never publish badges.
-Only a successful trusted push to main publishes measured coverage JSON, with
-its source SHA, to the `badges` branch in an isolated `contents: write` job.
+Only a trusted push to main with a successful complete `quality` job publishes
+measured Go 1.26 coverage JSON, with its source SHA, to the `badges` branch in an
+isolated `contents: write` job. This separate runner only publishes the badge;
+it does not repeat the checks.
 No external coverage token is needed. Workflows ignore pushes to the badge branch.
 
-README has five badges: measured coverage, golangci status, ARCH status, latest
-published GitHub Release, and config draft-01. Coverage links to test artifacts;
-CI badges link to their workflows. The release badge is independent of the schema
+README has five badges: measured coverage, two CI badges labelled golangci-lint
+and golangarch-lint, latest published GitHub Release, and config draft-01.
+Both linter-labelled badges show the aggregate CI workflow result, not independent
+step results. Follow their shared workflow link for each check's outcome and
+coverage artifacts. The release badge is independent of the schema
 and is not a claim that the current working tree has been released.
-After the first push, verify the three GitHub runs, artifact reports and badge
+After the first push, verify the CI run, artifact reports and badge
 publication. Repository/branch settings must permit the isolated badge job to
 write `badges`. Until that successful run, the coverage endpoint can be unavailable
 and CI statuses unknown; local tests do not establish remote success.

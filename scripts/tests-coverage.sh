@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Collect unit/integration and instrumented CLI subprocess coverage without filtering packages.
+# Collect unit/integration and CLI coverage without filtering packages, then run race tests.
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."

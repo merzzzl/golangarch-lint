@@ -1,8 +1,8 @@
 # golangarch-lint
 
-[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmerzzzl%2Fgolangarch-lint%2Fbadges%2Fcoverage.json)](https://github.com/merzzzl/golangarch-lint/actions/workflows/test.yml)
-[![golangci-lint](https://github.com/merzzzl/golangarch-lint/actions/workflows/lint.yml/badge.svg?branch=main)](https://github.com/merzzzl/golangarch-lint/actions/workflows/lint.yml)
-[![golangarch-lint](https://github.com/merzzzl/golangarch-lint/actions/workflows/arch.yml/badge.svg?branch=main)](https://github.com/merzzzl/golangarch-lint/actions/workflows/arch.yml)
+[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmerzzzl%2Fgolangarch-lint%2Fbadges%2Fcoverage.json)](https://github.com/merzzzl/golangarch-lint/actions/workflows/ci.yml)
+[![golangci-lint](https://img.shields.io/github/actions/workflow/status/merzzzl/golangarch-lint/ci.yml?branch=main&label=golangci-lint)](https://github.com/merzzzl/golangarch-lint/actions/workflows/ci.yml)
+[![golangarch-lint](https://img.shields.io/github/actions/workflow/status/merzzzl/golangarch-lint/ci.yml?branch=main&label=golangarch-lint)](https://github.com/merzzzl/golangarch-lint/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/merzzzl/golangarch-lint)](https://github.com/merzzzl/golangarch-lint/releases/latest)
 [![config draft-01](https://img.shields.io/badge/config-draft--01-blue)](docs/configuration.md)
 
